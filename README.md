@@ -15,6 +15,28 @@ Our core features include:
 - Benchmarks also demonstrate that these routers achieve the same performance as commercial offerings while being **>40% cheaper**. 
 - Easily extend the framework to include new routers and compare the performance of routers across multiple benchmarks.
 
+## Offline routing
+
+From the repository root, run the [offline example](examples/route_offline.py)
+with Python 3.9+ and the standard library. No API keys, downloads or model
+weights are needed for this decision.
+
+```sh
+python -m examples.route_offline "Hello"
+# weak
+python -m examples.route_offline "Please compare the main differences between these two proposals."
+# strong
+```
+
+The example calls `Controller.route(prompt, router="length", threshold=0.5)`.
+The `length` policy scores plain text as `min(len(prompt) / full_score_chars, 1)`.
+The example sets `full_score_chars` to 100 (default 1000), so 50 or more
+characters select the strong model. This is a deterministic heuristic.
+`route` returns the chosen model name. Calling `chat.completions.create` or
+`acreate` also requests generation and requires the configured backend.
+
+Run the offline checks with `python -m unittest routellm.tests.test_offline_routing`.
+
 ## Installation
 
 **From PyPI**
@@ -178,6 +200,7 @@ The full list of routers:
 3. `bert`: Uses a BERT classifier trained on the preference data.
 4. `causal_llm`: Uses a LLM-based classifier tuned on the preference data.
 5. `random`: Randomly routes to either model.
+6. `length`: Routes locally by text length.
 
 While these routers have been trained on the `gpt-4-1106-preview` and `mixtral-8x7b-instruct-v0.1` model pair, we have found that these routers generalize well to other strong and weak model pairs as well. Therefore, you can replace the model pair used for routing without having to retrain these models!
 

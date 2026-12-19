@@ -1,7 +1,5 @@
 import argparse
 
-import openai
-
 from routellm.routers.routers import ROUTER_CLS
 
 system_content = (
@@ -9,6 +7,8 @@ system_content = (
 )
 
 if __name__ == "__main__":
+    import openai
+
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--router",

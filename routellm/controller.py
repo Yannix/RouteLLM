@@ -1,13 +1,12 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Any, Optional
-
-import pandas as pd
-from litellm import acompletion, completion
-from tqdm import tqdm
+from typing import TYPE_CHECKING, Any, Optional
 
 from routellm.routers.routers import ROUTER_CLS
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 # Default config for routers augmented using golden label data from GPT-4.
 # This is exactly the same as config.example.yaml.
@@ -61,6 +60,8 @@ class Controller:
 
         router_pbar = None
         if progress_bar:
+            from tqdm import tqdm
+
             router_pbar = tqdm(routers)
             tqdm.pandas()
 
@@ -117,7 +118,7 @@ class Controller:
     # Mainly used for evaluations
     def batch_calculate_win_rate(
         self,
-        prompts: pd.Series,
+        prompts: "pd.Series",
         router: str,
     ):
         self._validate_router_threshold(router, 0)
@@ -150,6 +151,8 @@ class Controller:
         kwargs["model"] = self._get_routed_model_for_completion(
             kwargs["messages"], router, threshold
         )
+        from litellm import completion
+
         return completion(api_base=self.api_base, api_key=self.api_key, **kwargs)
 
     # Matches OpenAI's Async Chat Completions interface, but also supports optional router and threshold args
@@ -167,4 +170,6 @@ class Controller:
         kwargs["model"] = self._get_routed_model_for_completion(
             kwargs["messages"], router, threshold
         )
+        from litellm import acompletion
+
         return await acompletion(api_base=self.api_base, api_key=self.api_key, **kwargs)

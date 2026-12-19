@@ -2,25 +2,7 @@ import abc
 import functools
 import random
 
-import numpy as np
-import torch
-from datasets import concatenate_datasets, load_dataset
-from huggingface_hub import hf_hub_download
-from transformers import AutoModelForSequenceClassification, AutoTokenizer
-
-from routellm.routers.causal_llm.configs import RouterModelConfig
-from routellm.routers.causal_llm.llm_utils import (
-    load_prompt_format,
-    to_openai_api_messages,
-)
-from routellm.routers.causal_llm.model import CausalLLMClassifier
-from routellm.routers.matrix_factorization.model import MODEL_IDS, MFModel
-from routellm.routers.similarity_weighted.utils import (
-    OPENAI_CLIENT,
-    compute_elo_mle_with_tie,
-    compute_tiers,
-    preprocess_battles,
-)
+from routellm.routers.embeddings import get_embedding
 
 
 def no_parallel(cls):
@@ -60,6 +42,15 @@ class CausalLLMRouter(Router):
         model_id="meta-llama/Meta-Llama-3-8B",
         flash_attention_2=False,
     ):
+        from huggingface_hub import hf_hub_download
+
+        from routellm.routers.causal_llm.configs import RouterModelConfig
+        from routellm.routers.causal_llm.llm_utils import (
+            load_prompt_format,
+            to_openai_api_messages,
+        )
+        from routellm.routers.causal_llm.model import CausalLLMClassifier
+
         model_config = RouterModelConfig(
             model_id=model_id,
             model_type=model_type,
@@ -109,12 +100,17 @@ class BERTRouter(Router):
         checkpoint_path,
         num_labels=3,
     ):
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
         self.model = AutoModelForSequenceClassification.from_pretrained(
             checkpoint_path, num_labels=num_labels
         )
         self.tokenizer = AutoTokenizer.from_pretrained(checkpoint_path)
 
     def calculate_strong_win_rate(self, prompt):
+        import numpy as np
+        import torch
+
         inputs = self.tokenizer(
             prompt, return_tensors="pt", padding=True, truncation=True
         )
@@ -141,6 +137,15 @@ class SWRankingRouter(Router):
         weak_model="mixtral-8x7b-instruct-v0.1",
         num_tiers=10,
     ):
+        import numpy as np
+        from datasets import concatenate_datasets, load_dataset
+
+        from routellm.routers.similarity_weighted.utils import (
+            compute_elo_mle_with_tie,
+            compute_tiers,
+            preprocess_battles,
+        )
+
         self.strong_model = strong_model
         self.weak_model = weak_model
 
@@ -171,6 +176,8 @@ class SWRankingRouter(Router):
         )
 
     def get_weightings(self, similarities):
+        import numpy as np
+
         max_sim = np.max(similarities)
         return 10 * 10 ** (similarities / max_sim)
 
@@ -178,15 +185,11 @@ class SWRankingRouter(Router):
         self,
         prompt,
     ):
-        prompt_emb = (
-            (
-                OPENAI_CLIENT.embeddings.create(
-                    input=[prompt], model=self.embedding_model
-                )
-            )
-            .data[0]
-            .embedding
-        )
+        import numpy as np
+
+        from routellm.routers.similarity_weighted.utils import compute_elo_mle_with_tie
+
+        prompt_emb = get_embedding(prompt, self.embedding_model)
         similarities = np.dot(self.arena_conv_embedding, prompt_emb) / (
             np.linalg.norm(self.arena_conv_embedding, axis=1)
             * np.linalg.norm(prompt_emb)
@@ -221,6 +224,10 @@ class MatrixFactorizationRouter(Router):
         num_classes=1,
         use_proj=True,
     ):
+        import torch
+
+        from routellm.routers.matrix_factorization.model import MODEL_IDS, MFModel
+
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         self.model = MFModel.from_pretrained(
@@ -242,6 +249,21 @@ class MatrixFactorizationRouter(Router):
         return winrate
 
 
+@no_parallel
+class LengthRouter(Router):
+    """Score a text prompt by character count, saturating at full_score_chars."""
+
+    def __init__(self, full_score_chars=1000):
+        if type(full_score_chars) is not int or full_score_chars <= 0:
+            raise ValueError("full_score_chars must be a positive integer")
+        self.full_score_chars = full_score_chars
+
+    def calculate_strong_win_rate(self, prompt):
+        if not isinstance(prompt, str):
+            raise TypeError("The length router requires a text prompt")
+        return min(len(prompt) / self.full_score_chars, 1.0)
+
+
 # Parallelism makes the randomness non deterministic
 @no_parallel
 class RandomRouter(Router):
@@ -255,6 +277,7 @@ class RandomRouter(Router):
 
 ROUTER_CLS = {
     "random": RandomRouter,
+    "length": LengthRouter,
     "mf": MatrixFactorizationRouter,
     "causal_llm": CausalLLMRouter,
     "bert": BERTRouter,
