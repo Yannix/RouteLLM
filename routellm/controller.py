@@ -58,6 +58,12 @@ class Controller:
         if config is None:
             config = GPT_4_AUGMENTED_CONFIG
 
+        self.fallback = None
+        if config.get("fallback") is not None:
+            from routellm.fallback import Fallback
+
+            self.fallback = Fallback(self.model_pair, **config["fallback"])
+
         router_pbar = None
         if progress_bar:
             from tqdm import tqdm
@@ -148,6 +154,13 @@ class Controller:
             router, threshold = self._parse_model_name(kwargs["model"])
 
         self._validate_router_threshold(router, threshold)
+        if self.fallback is not None:
+            return self.fallback.complete(
+                lambda: self._get_routed_model_for_completion(
+                    kwargs["messages"], router, threshold
+                ),
+                dict(api_base=self.api_base, api_key=self.api_key, **kwargs),
+            )
         kwargs["model"] = self._get_routed_model_for_completion(
             kwargs["messages"], router, threshold
         )
@@ -167,6 +180,13 @@ class Controller:
             router, threshold = self._parse_model_name(kwargs["model"])
 
         self._validate_router_threshold(router, threshold)
+        if self.fallback is not None:
+            return await self.fallback.acomplete(
+                lambda: self._get_routed_model_for_completion(
+                    kwargs["messages"], router, threshold
+                ),
+                dict(api_base=self.api_base, api_key=self.api_key, **kwargs),
+            )
         kwargs["model"] = self._get_routed_model_for_completion(
             kwargs["messages"], router, threshold
         )

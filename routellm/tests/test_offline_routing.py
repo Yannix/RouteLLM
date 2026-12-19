@@ -94,19 +94,27 @@ class OfflineRoutingTests(unittest.TestCase):
         "Requires the server dependencies",
     )
     def test_server_starts_without_provider_sdks(self):
-        async def start():
-            from routellm import openai_server as server
+        # Exercise a fresh server import even if the HTTP tests already started it.
+        startup = """
+import asyncio
+import sys
+sys.modules["openai"] = sys.modules["litellm"] = None
+from routellm import openai_server as server
 
-            async with server.lifespan(server.app):
-                client = server.CONTROLLER
-                self.assertEqual(
-                    client.route("hello", "length", 0.5), client.model_pair.weak
-                )
+async def start():
+    async with server.lifespan(server.app):
+        client = server.CONTROLLER
+        assert client.route("hello", "length", 0.5) == client.model_pair.weak
 
-        with patch.object(sys, "argv", ["server", "--routers", "length"]), patch.dict(
-            sys.modules, openai=None, litellm=None
-        ):
-            asyncio.run(start())
+asyncio.run(start())
+"""
+        subprocess.run(
+            [sys.executable, "-c", startup, "--routers", "length"],
+            cwd=Path(__file__).resolve().parents[2],
+            env={},
+            check=True,
+            timeout=30,
+        )
 
     def test_embedding_client_is_lazy_and_reused(self):
         embeddings._get_client.cache_clear()

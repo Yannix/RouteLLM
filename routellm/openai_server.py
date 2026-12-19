@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from routellm.controller import Controller, RoutingError
+from routellm.fallback import DeadlineExceeded
 from routellm.routers.routers import ROUTER_CLS
 
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
@@ -106,9 +107,17 @@ class ChatCompletionResponse(BaseModel):
     usage: UsageInfo
 
 
-async def stream_response(response) -> AsyncGenerator:
-    async for chunk in response:
-        yield f"data: {chunk.model_dump_json()}\n\n"
+async def stream_response(response, guarded=False) -> AsyncGenerator:
+    try:
+        async for chunk in response:
+            yield f"data: {chunk.model_dump_json()}\n\n"
+    except Exception:
+        if not guarded:
+            raise
+        # Headers have already been sent. Signal interruption without replay
+        # or a success marker, and never expose the provider's exception text.
+        yield 'data: {"error":{"message":"Generation interrupted."}}\n\n'
+        return
     yield "data: [DONE]\n\n"
 
 
@@ -127,12 +136,18 @@ async def create_chat_completion(request: ChatCompletionRequest):
             ErrorResponse(message=str(e)).model_dump(),
             status_code=400,
         )
+    except DeadlineExceeded:
+        return JSONResponse(
+            ErrorResponse(message="Request deadline exceeded").model_dump(),
+            status_code=504,
+        )
 
     logging.info(CONTROLLER.model_counts)
 
     if request.stream:
         return StreamingResponse(
-            content=stream_response(res), media_type="text/event-stream"
+            content=stream_response(res, guarded=CONTROLLER.fallback is not None),
+            media_type="text/event-stream",
         )
     else:
         return JSONResponse(content=res.model_dump())

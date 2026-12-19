@@ -157,6 +157,51 @@ For most use-cases, **we recommend the `mf` router** as we have evaluated it to 
 
 When making a request to the server, clients specify the router and cost threshold to use for each request using the `model` field in the following format `router-[ROUTER NAME]-[THRESHOLD]`. For instance, using a `model` of `router-mf-0.5` specifies that the request should be routed using the `mf` router with a threshold of 0.5.
 
+### Optional generation fallback
+
+To authorize one backup, add this top-level section to your router YAML file
+or pass the same mapping in `Controller(config=...)`. Keep any existing router
+settings. Omit the section to keep the original single-call behavior.
+
+```yaml
+fallback:
+  model: openai/local-small
+  timeout: 20
+```
+
+For example, save the snippet as `fallback.yaml` and run this against an
+OpenAI-compatible backend you already operate, using its actual model IDs.
+
+```sh
+python -m routellm.openai_server --routers length --config fallback.yaml \
+  --strong-model openai/local-large --weak-model openai/local-small \
+  --base-url http://127.0.0.1:8000/v1
+```
+
+The backup must exactly match the configured strong or weak model. Enable it
+only when that model may receive the same messages and generation options.
+Clients cannot select a backup in the HTTP request. If the router chooses
+the backup first, there is only one attempt.
+
+- The positive timeout in seconds covers routing, provider setup, both attempts
+  and stream reads. A distinct primary gets half the remaining time to return
+  a response or first chunk. The backup can use all time left. The deadline
+  never resets between chunks.
+- Only generation timeouts, connection failures and provider statuses 408, 429,
+  502, 503 and 504 qualify. Routing, authentication and validation errors
+  do not trigger a switch. RouteLLM disables LiteLLM per-call retries and
+  additional fallback targets in this mode.
+- The server buffers one chunk before starting SSE. After that chunk, a failure
+  ends the stream with an error event and no `[DONE]`. SDK iterators raise the
+  error. Deadline expiry before HTTP streaming starts returns 504.
+- The deadline bounds how long RouteLLM waits. It cannot retract work already
+  accepted by a provider or stop a running synchronous call. Both attempts may
+  incur charges. Client transport and downstream processing time are separate.
+
+Run the simulated provider and HTTP tests with
+`python -m unittest routellm.tests.test_fallback` in an environment with the
+server dependencies and HTTPX.
+
 ### Threshold Calibration
 
 The threshold used for routing controls the cost-quality tradeoff. The range of meaningful thresholds varies depending on the type of router and the queries you receive. Therefore, we recommend calibrating thresholds using a sample of your incoming queries, as well as the % of queries you'd like to route to the stronger model.
