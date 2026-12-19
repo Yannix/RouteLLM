@@ -49,10 +49,23 @@ def compute_tiers(model_ratings, num_tiers):
     return model2tier
 
 
+def exclude_self_comparisons(df, aligned=None):
+    """Keep battles and their embeddings or weights in the same positional order."""
+    keep = (df["model_a"] != df["model_b"]).to_numpy()
+    if aligned is not None and len(aligned) != len(keep):
+        raise ValueError("Expected one embedding or weight per battle")
+    if keep.all():
+        return df, aligned
+    return df.loc[keep], None if aligned is None else np.asarray(aligned)[keep]
+
+
 def compute_elo_mle_with_tie(
     df, SCALE=400, BASE=10, INIT_RATING=1000, sample_weight=None
 ):
     models = pd.concat([df["model_a"], df["model_b"]]).unique()
+    df, sample_weight = exclude_self_comparisons(df, sample_weight)
+    if df.empty:
+        return pd.Series(INIT_RATING, index=models, dtype=float)
     models = pd.Series(np.arange(len(models)), index=models)
 
     # duplicate battles
@@ -73,6 +86,12 @@ def compute_elo_mle_with_tie(
     tie_idx = (df["winner"] == "tie") | (df["winner"] == "tie (bothbad)")
     tie_idx[len(tie_idx) // 2 :] = False
     Y[tie_idx] = 1.0
+
+    # Filtering can leave only wins on one side. Reverse the duplicate half
+    # to represent the same comparisons with both labels for sklearn.
+    if Y.min() == Y.max():
+        X[n // 2 :] *= -1
+        Y[n // 2 :] = 1 - Y[n // 2 :]
 
     lr = LogisticRegression(fit_intercept=False, penalty=None)
     if sample_weight is not None:

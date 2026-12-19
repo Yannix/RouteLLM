@@ -78,9 +78,8 @@ Want to route to local models? Check out [Routing to Local Models](examples/rout
 2. Each routing request has a *cost threshold* that controls the tradeoff between cost and quality. We should calibrate this based on the types of queries we receive to maximize routing performance. As an example, let's calibrate our threshold for 50% GPT-4 calls using data from Chatbot Arena.
 ```
 > python -m routellm.calibrate_threshold --routers mf --strong-model-pct 0.5 --config config.example.yaml
-For 50.0% strong model calls for mf, threshold = 0.11593
 ```
-This means that we want to use `0.11593` as our threshold so that approximately 50% of all queries (those that require GPT-4 the most) will be routed to it (see [Threshold Calibration](#threshold-calibration) for details).
+For example, if the command returns `0.11593`, use that threshold to target approximately 50% strong model calls on similar queries (see [Threshold Calibration](#threshold-calibration) for details).
 
 3. Now, let's update the `model` field when we generate completions to specify the router and threshold to use:
 ```python
@@ -165,12 +164,35 @@ By default, we support calibrating thresholds based on the public [Chatbot Arena
 
 ```
 > python -m routellm.calibrate_threshold --task calibrate --routers mf --strong-model-pct 0.5 --config config.example.yaml
-For 50.0% strong model calls for mf, threshold = 0.11593
 ```
 
-This means that the threshold should be set to 0.1881 for the `mf` router so that approximately 50% of calls are routed to the strong model i.e. using a `model` field of `router-mf-0.1159`.
+Use the full printed threshold in the model name, for example `router-mf-0.11593` if the threshold is `0.11593`. The observed share describes the calibration sample. It can differ on new traffic.
 
-However, note that because we calibrate the thresholds based on an existing dataset, the % of calls routed to each model will differ based on the actual queries received. Therefore, we recommend calibrating on a dataset that closely resembles the types of queries you receive.
+#### Reproduce calibration offline
+
+From the repository root with pandas installed, run this synthetic example.
+
+```sh
+sample_dir=$(mktemp -d)
+printf '%s\n' '{"prompt":"a"}' '{"prompt":"bb"}' '{"prompt":"cc"}' '{"prompt":"dddd"}' > "$sample_dir/prompts.jsonl"
+python -m routellm.calibrate_threshold --task generate --routers length \
+  --local-file "$sample_dir/prompts.jsonl" --output "$sample_dir/scores.jsonl"
+python -m routellm.calibrate_threshold --task calibrate --routers length \
+  --local-file "$sample_dir/scores.jsonl" --strong-model-pct 0.5
+```
+
+The median is `0.002`. Both two-character prompts match the threshold exactly.
+Routing uses `score >= threshold`, so three of the four prompts select the
+strong model (75% observed for a 50% target). At a zero-percent target, even
+the maximum allowed threshold of 1 still selects scores equal to 1.
+
+Local generation supports `length` and `random` (seed 0). Generation writes
+only scores to a new local file and never publishes them. Local calibration
+accepts one JSON object per line with a numeric score in [0, 1] for each
+selected router, including precomputed `sw_ranking` scores. It does not load
+models or contact providers. Regenerate scores after changes to scoring or tier
+assignments. Hosted scores may predate the Elo fix. Choose operational thresholds
+on a representative sample of your own traffic.
 
 ## Evaluation
 
@@ -222,7 +244,7 @@ We welcome contributions! Please feel free to open an issue or a pull request if
 
 To add a new router to RouteLLM, implement the abstract `Router` class in `routers.py` and add the new router to the `ROUTER_CLS` dictionary. Then, you can use immediately the new router in the server or evaluation framework.
 
-There is only a single method to implement: `calculate_strong_win_rate`, which takes in the user prompt and returns the win rate for the strong model conditioned on that given prompt - if this win rate is great than user-specified cost threshold, then the request is routed to the strong model. Otherwise, it is routed to the weak model.
+Implement `calculate_strong_win_rate` to return a score for the user prompt. A score at or above the threshold selects the strong model. A lower score selects the weak model.
 
 ### Adding a new benchmark
 

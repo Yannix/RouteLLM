@@ -143,6 +143,7 @@ class SWRankingRouter(Router):
         from routellm.routers.similarity_weighted.utils import (
             compute_elo_mle_with_tie,
             compute_tiers,
+            exclude_self_comparisons,
             preprocess_battles,
         )
 
@@ -174,6 +175,11 @@ class SWRankingRouter(Router):
         self.arena_df["model_b"] = self.arena_df["model_b"].apply(
             lambda x: self.model2tier[x]
         )
+        # Intra-tier prompts must not influence the maximum similarity used
+        # to normalize weights, even if the Elo fit ignores those rows.
+        self.arena_df, self.arena_conv_embedding = exclude_self_comparisons(
+            self.arena_df, self.arena_conv_embedding
+        )
 
     def get_weightings(self, similarities):
         import numpy as np
@@ -189,6 +195,11 @@ class SWRankingRouter(Router):
 
         from routellm.routers.similarity_weighted.utils import compute_elo_mle_with_tie
 
+        strong_tier = self.model2tier[self.strong_model]
+        weak_tier = self.model2tier[self.weak_model]
+        if strong_tier == weak_tier or self.arena_df.empty:
+            return 0.5
+
         prompt_emb = get_embedding(prompt, self.embedding_model)
         similarities = np.dot(self.arena_conv_embedding, prompt_emb) / (
             np.linalg.norm(self.arena_conv_embedding, axis=1)
@@ -198,14 +209,12 @@ class SWRankingRouter(Router):
         weightings = self.get_weightings(similarities)
         res = compute_elo_mle_with_tie(self.arena_df, sample_weight=weightings)
 
-        weak_score, strong_score = (
-            res[self.model2tier[self.weak_model]],
-            res[self.model2tier[self.strong_model]],
-        )
+        if weak_tier not in res or strong_tier not in res:
+            return 0.5
+        weak_score, strong_score = res[weak_tier], res[strong_tier]
         weak_winrate = 1 / (1 + 10 ** ((strong_score - weak_score) / 400))
         strong_winrate = 1 - weak_winrate
 
-        # If the expected strong winrate is greater than the threshold, use strong
         return strong_winrate
 
 
